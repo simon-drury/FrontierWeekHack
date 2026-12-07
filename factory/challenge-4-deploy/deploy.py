@@ -28,6 +28,7 @@ SENSOR_DATA_PATH = Path(__file__).resolve().parent.parent / "challenge-1-build" 
 MACHINES = ["MX-001", "EX-002", "CP-003", "CU-004", "IS-005"]
 ANOMALY_AGENT_NAME = "anomaly-detection-agent"
 DIAGNOSIS_AGENT_NAME = "fault-diagnosis-agent"
+APPRAISAL_AGENT_NAME = "appraisal-whisperer"
 # Set WORKFLOW_AGENT_NAME in .env after creating the workflow in the Foundry portal
 WORKFLOW_AGENT_NAME = os.getenv("WORKFLOW_AGENT_NAME", "")
 
@@ -264,6 +265,64 @@ def print_factory_report(report: dict):
     print("=" * 60)
 
 
+def run_sfl_governance_pipeline() -> dict:
+    """Run the factory workflow and audit each diagnosis with appraisal-whisperer."""
+    from azure.ai.projects import AIProjectClient
+    from azure.identity import DefaultAzureCredential
+
+    anomaly_agent, diagnosis_agent = ensure_agents_deployed()
+    report = run_factory_health_workflow(anomaly_agent, diagnosis_agent)
+    print_factory_report(report)
+
+    client = AIProjectClient(endpoint=PROJECT_CONNECTION_STRING, credential=DefaultAzureCredential())
+    try:
+        openai_client = client.get_openai_client()
+        sfl_ref = {"agent_reference": {"name": APPRAISAL_AGENT_NAME, "type": "agent_reference"}}
+
+        print("\n" + "=" * 60)
+        print("STAGE 3: APPRAISAL WHISPERER SEMIOTIC GOVERNANCE AUDIT")
+        print("=" * 60)
+
+        sfl_results = {}
+        for machine_id, diagnosis_text in report["diagnoses"].items():
+            payload = json.dumps({
+                "query": f"Diagnose anomalous machine {machine_id} and recommend maintenance actions.",
+                "response": diagnosis_text,
+            }, ensure_ascii=False)
+            conv = openai_client.conversations.create()
+            try:
+                resp = openai_client.responses.create(input=payload, conversation=conv.id, extra_body=sfl_ref)
+                raw = resp.output_text.strip()
+            finally:
+                openai_client.conversations.delete(conversation_id=conv.id)
+
+            if raw.startswith("```"):
+                lines = raw.splitlines()
+                if len(lines) < 2 or lines[-1].strip() != "```":
+                    raise ValueError(f"Incomplete fenced audit response for {machine_id}")
+                raw = "\n".join(lines[1:-1]).strip()
+            try:
+                audit = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON audit response for {machine_id}") from exc
+            if not isinstance(audit, dict):
+                raise ValueError(f"Expected a JSON object in audit response for {machine_id}")
+            sfl_results[machine_id] = audit
+            t1 = audit.get("tier_1_accessible", {})
+            t3 = audit.get("tier_3_lexicogrammatical", {}).get("formal_quantitative_indices", {})
+            print(f"\n[{machine_id}] Tier 1 Label : {t1.get('interpretive_label', 'N/A')}")
+            print(f"[{machine_id}] Tier 1 Title : {t1.get('causal_slide_title', 'N/A')}")
+            print(f"[{machine_id}] Indices      : I_mono={t3.get('monoglossic_index_I_mono', 'N/A')} | R_pass0={t3.get('agentless_passive_ratio_R_pass0', 'N/A')}")
+    finally:
+        client.close()
+
+    report["sfl_semiotic_audits"] = sfl_results
+    out_file = Path(__file__).resolve().parent / "challenge4_sfl_report.json"
+    out_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\nSaved complete factory health and SFL audit report to {out_file.name}")
+    return report
+
+
 def create_workflow_agent(workflow_agent_name: str = "factory-health-workflow") -> str:
     """
     Create a workflow agent via the SDK using WorkflowAgentDefinition.
@@ -433,9 +492,7 @@ def main():
         sys.exit(1)
 
     # --- Part A: Python orchestration (agents called step-by-step from code) ---
-    anomaly_agent, diagnosis_agent = ensure_agents_deployed()
-    report = run_factory_health_workflow(anomaly_agent, diagnosis_agent)
-    print_factory_report(report)
+    run_sfl_governance_pipeline()
 
     print("\nWorkflow complete! Agents remain deployed for future runs.")
 

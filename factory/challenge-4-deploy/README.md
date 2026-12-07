@@ -33,6 +33,9 @@ run_fault_diagnosis()       <-- Fault Diagnosis Agent diagnoses root cause
         |
         v
 print_factory_report()      <-- Consolidated Health Report
+        |
+        v (for each diagnosis)
+appraisal-whisperer         <-- SFL semiotic audit
 ```
 
 ---
@@ -47,6 +50,11 @@ Open [deploy.py](./deploy.py) and review:
 - **`run_anomaly_scan()`** — calls the anomaly agent, handles the `check_thresholds` function call loop
 - **`run_fault_diagnosis()`** — calls the diagnosis agent for each affected machine
 - **`run_factory_health_workflow()`** — orchestrates all steps and returns the consolidated report
+- **`run_sfl_governance_pipeline()`** — audits each diagnosis and saves `challenge4_sfl_report.json` alongside the script
+
+Deploy `appraisal-whisperer` to the same Foundry project before running the SDK workflow.
+Its responses must be JSON objects, optionally wrapped in a Markdown code fence. The
+SDK-created portal workflow remains a separate two-agent workflow and does not run this audit.
 
 ### Step 2: Run the workflow
 
