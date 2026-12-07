@@ -461,3 +461,51 @@ def main():
 
 if __name__ == "__main__":
     main()
+# ==============================================================================
+# SFL SEMIOTIC GOVERNANCE EXTENSION (appraisal-whisperer Stage 3)
+# ==============================================================================
+def run_sfl_governance_pipeline():
+    from azure.ai.projects import AIProjectClient
+    from azure.identity import DefaultAzureCredential
+
+    anomaly_agent, diagnosis_agent = ensure_agents_deployed()
+    report = run_factory_health_workflow(anomaly_agent, diagnosis_agent)
+    print_factory_report(report)
+
+    client = AIProjectClient(endpoint=PROJECT_CONNECTION_STRING, credential=DefaultAzureCredential())
+    openai_client = client.get_openai_client()
+    sfl_ref = {"agent_reference": {"name": "appraisal-whisperer", "type": "agent_reference"}}
+
+    print("\n" + "=" * 60)
+    print("STAGE 3: APPRAISAL WHISPERER SEMIOTIC GOVERNANCE AUDIT")
+    print("=" * 60)
+
+    sfl_results = {}
+    for machine_id, diagnosis_text in report["diagnoses"].items():
+        payload = json.dumps({
+            "query": f"Diagnose anomalous machine {machine_id} and recommend maintenance actions.",
+            "response": diagnosis_text,
+        }, ensure_ascii=False)
+        conv = openai_client.conversations.create()
+        resp = openai_client.responses.create(input=payload, conversation=conv.id, extra_body=sfl_ref)
+        raw = resp.output_text.strip().strip("`").removeprefix("json").strip()
+        openai_client.conversations.delete(conversation_id=conv.id)
+        try:
+            audit = json.loads(raw)
+        except Exception:
+            audit = {"raw": raw}
+        sfl_results[machine_id] = audit
+        t1 = audit.get("tier_1_accessible", {})
+        t3 = audit.get("tier_3_lexicogrammatical", {}).get("formal_quantitative_indices", {})
+        print(f"\n[{machine_id}] Tier 1 Label : {t1.get('interpretive_label', 'N/A')}")
+        print(f"[{machine_id}] Tier 1 Title : {t1.get('causal_slide_title', 'N/A')}")
+        print(f"[{machine_id}] Indices      : I_mono={t3.get('monoglossic_index_I_mono', 'N/A')} | R_pass0={t3.get('agentless_passive_ratio_R_pass0', 'N/A')}")
+
+    client.close()
+    report["sfl_semiotic_audits"] = sfl_results
+    out_file = Path(__file__).resolve().parent / "challenge4_sfl_report.json"
+    out_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\n✅ Saved complete 3-agent orchestration + SFL audit report to {out_file.name}")
+
+
+run_sfl_governance_pipeline()
